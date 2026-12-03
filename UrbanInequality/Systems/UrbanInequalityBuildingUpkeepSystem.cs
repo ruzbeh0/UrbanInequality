@@ -134,7 +134,7 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
 
         this.m_BuildingPrefabGroup = this.GetEntityQuery(ComponentType.ReadOnly<Game.Prefabs.BuildingData>(), ComponentType.ReadOnly<BuildingSpawnGroupData>(), ComponentType.ReadOnly<PrefabData>());
         this.m_GoodsDeliveryRequestArchetype = this.EntityManager.CreateArchetype(ComponentType.ReadWrite<ServiceRequest>(), ComponentType.ReadWrite<GoodsDeliveryRequest>(), ComponentType.ReadWrite<RequestGroup>());
-        this.RequireForUpdate(this.m_BuildingGroup);
+        this.RequireAnyForUpdate(this.m_BuildingGroup, this.m_ResourceNeedingBuildingGroup);
         this.RequireForUpdate(this.m_BuildingSettingsQuery);
     }
 
@@ -170,7 +170,8 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
             m_ZoneLevelUpResourceDataBufs = InternalCompilerInterface.GetBufferLookup<ZoneLevelUpResourceData>(ref this.__TypeHandle.__Game_Prefabs_ZoneLevelUpResourceData_RO_BufferLookup, ref this.CheckedStateRef),
             m_BuildingPropertyDatas = InternalCompilerInterface.GetComponentLookup<BuildingPropertyData>(ref this.__TypeHandle.__Game_Prefabs_BuildingPropertyData_RO_ComponentLookup, ref this.CheckedStateRef),
             m_CityModifierBufs = InternalCompilerInterface.GetBufferLookup<CityModifier>(ref this.__TypeHandle.__Game_City_CityModifier_RO_BufferLookup, ref this.CheckedStateRef),
-            m_SignatureDatas = InternalCompilerInterface.GetComponentLookup<SignatureBuildingData>(ref this.__TypeHandle.__Game_Prefabs_SignatureBuildingData_RO_ComponentLookup, ref this.CheckedStateRef),
+            m_Buildings = InternalCompilerInterface.GetComponentLookup<Building>(ref this.__TypeHandle.__Game_Buildings_Building_RO_ComponentLookup, ref this.CheckedStateRef),
+            m_PlaceableZonedDatas = InternalCompilerInterface.GetComponentLookup<PlaceableZonedBuildingData>(ref this.__TypeHandle.__Game_Prefabs_PlaceableZonedBuildingData_RO_ComponentLookup, ref this.CheckedStateRef),
             m_Abandoned = InternalCompilerInterface.GetComponentLookup<Abandoned>(ref this.__TypeHandle.__Game_Buildings_Abandoned_RO_ComponentLookup, ref this.CheckedStateRef),
             m_Destroyed = InternalCompilerInterface.GetComponentLookup<Destroyed>(ref this.__TypeHandle.__Game_Common_Destroyed_RO_ComponentLookup, ref this.CheckedStateRef),
             m_SpawnableBuildingDatas = InternalCompilerInterface.GetComponentLookup<SpawnableBuildingData>(ref this.__TypeHandle.__Game_Prefabs_SpawnableBuildingData_RO_ComponentLookup, ref this.CheckedStateRef),
@@ -205,8 +206,7 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
             m_MaxEduPenalty = Mod.m_Setting.maxEducationPenalty,
             m_MinEduPenalty = Mod.m_Setting.minEducationPenalty,
             m_MaxIncPenalty = Mod.m_Setting.maxIncomePenalty,
-            m_MinIncPenalty = Mod.m_Setting.minIncomePenalty,
-            m_LevelupMaterialFactor = Mod.m_Setting.levelUpMaterialFactor
+            m_MinIncPenalty = Mod.m_Setting.minIncomePenalty
         };
         this.Dependency = jobData1.ScheduleParallel<UrbanInequalityBuildingUpkeepSystem.BuildingUpkeepJob>(this.m_BuildingGroup, this.Dependency);
         this.m_EndFrameBarrier.AddJobHandleForProducer(this.Dependency);
@@ -225,7 +225,6 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
             m_Prefabs = InternalCompilerInterface.GetComponentLookup<PrefabRef>(ref this.__TypeHandle.__Game_Prefabs_PrefabRef_RO_ComponentLookup, ref this.CheckedStateRef),
             m_Spawnables = InternalCompilerInterface.GetComponentLookup<SpawnableBuildingData>(ref this.__TypeHandle.__Game_Prefabs_SpawnableBuildingData_RO_ComponentLookup, ref this.CheckedStateRef),
             m_Zones = InternalCompilerInterface.GetComponentLookup<ZoneData>(ref this.__TypeHandle.__Game_Prefabs_ZoneData_RO_ComponentLookup, ref this.CheckedStateRef),
-            m_DeliveryTrucks = InternalCompilerInterface.GetComponentLookup<Game.Vehicles.DeliveryTruck>(ref this.__TypeHandle.__Game_Vehicles_DeliveryTruck_RO_ComponentLookup,ref this.CheckedStateRef),
             m_LevelCounts = levelCounts,
             m_MaxLevelCounts = maxCounts,
             m_ComLevelCounts = comLevelCounts,
@@ -237,12 +236,17 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
         this.Dependency = jobData2.ScheduleParallel<UrbanInequalityBuildingUpkeepSystem.ResourceNeedingUpkeepJob>(this.m_ResourceNeedingBuildingGroup, this.Dependency);
         // ISSUE: reference to a compiler-generated field
         this.m_EndFrameBarrier.AddJobHandleForProducer(this.Dependency);
-        JobHandle disposeHandle = levelCounts.Dispose(this.Dependency);
-        disposeHandle = maxCounts.Dispose(disposeHandle);
-        disposeHandle = comLevelCounts.Dispose(disposeHandle);
-        disposeHandle = comMaxCounts.Dispose(disposeHandle);
 
-        this.Dependency = disposeHandle;
+        // Dispose these only after BuildingUpkeepJob and ResourceNeedingUpkeepJob are done reading them.
+        JobHandle disposeLevelCounts = levelCounts.Dispose(this.Dependency);
+        JobHandle disposeMaxCounts = maxCounts.Dispose(this.Dependency);
+        JobHandle disposeComLevelCounts = comLevelCounts.Dispose(this.Dependency);
+        JobHandle disposeComMaxCounts = comMaxCounts.Dispose(this.Dependency);
+
+        this.Dependency = JobHandle.CombineDependencies(
+            JobHandle.CombineDependencies(disposeLevelCounts, disposeMaxCounts),
+            JobHandle.CombineDependencies(disposeComLevelCounts, disposeComMaxCounts)
+        );
 
         JobHandle outJobHandle;
         JobHandle dependencies;
@@ -443,11 +447,13 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
         [ReadOnly]
         public BufferLookup<CityModifier> m_CityModifierBufs;
         [ReadOnly]
+        public ComponentLookup<Building> m_Buildings;
+        [ReadOnly]
         public ComponentLookup<Abandoned> m_Abandoned;
         [ReadOnly]
         public ComponentLookup<Destroyed> m_Destroyed;
         [ReadOnly]
-        public ComponentLookup<SignatureBuildingData> m_SignatureDatas;
+        public ComponentLookup<PlaceableZonedBuildingData> m_PlaceableZonedDatas;
         [ReadOnly]
         public ComponentLookup<Household> m_Households;
         [ReadOnly]
@@ -474,7 +480,6 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
         public Entity m_City;
         [ReadOnly]
         public EntityArchetype m_GoodsDeliveryRequestArchetype;
-        [ReadOnly] public float m_LevelupMaterialFactor;
         public float m_TemperatureUpkeep;
         public bool m_DebugFastLeveling;
         public NativeQueue<UrbanInequalityBuildingUpkeepSystem.UpkeepPayment>.ParallelWriter m_UpkeepExpenseQueue;
@@ -488,7 +493,7 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
         // NEW: level cap arrays (populate from your LevelCapSystem or equivalent)
         [ReadOnly] public NativeArray<int> m_LevelCounts;
         [ReadOnly] public NativeArray<int> m_MaxLevelCounts;
-        [ReadOnly] public NativeArray<int> m_ComLevelCounts;   
+        [ReadOnly] public NativeArray<int> m_ComLevelCounts;
         [ReadOnly] public NativeArray<int> m_ComMaxLevelCounts;
 
         // NEW: penalty tunables (copy from config or hardcode to start)
@@ -653,6 +658,14 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
 
                 if (allowLevel && buildingCondition.m_Condition >= adjustedLevelingCost)
                 {
+                    Building building;
+                    if (this.m_Buildings.TryGetComponent(entity, out building) && (building.m_Flags & Game.Buildings.BuildingFlags.Historical) != Game.Buildings.BuildingFlags.None)
+                    {
+                        buildingCondition.m_Condition = adjustedLevelingCost;
+                        nativeArray2[index1] = buildingCondition;
+                        continue;
+                    }
+
                     DynamicBuffer<ResourceNeeding> resourceNeedings = this.m_CommandBuffer.AddBuffer<ResourceNeeding>(unfilteredChunkIndex, entity);
                     this.m_CommandBuffer.AddBuffer<GuestVehicle>(unfilteredChunkIndex, entity);
                     DynamicBuffer<LevelUpResourceData> bufferData1;
@@ -690,10 +703,18 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
                 }
                 else
                 {
-                    if ((this.m_Abandoned.HasComponent(nativeArray1[index1]) ? 0 : (!this.m_Destroyed.HasComponent(nativeArray1[index1]) ? 1 : 0)) != 0 && nativeArray2[index1].m_Condition <= -abandonCost && !this.m_SignatureDatas.HasComponent(prefab))
+                    if ((this.m_Abandoned.HasComponent(nativeArray1[index1]) ? 0 : (!this.m_Destroyed.HasComponent(nativeArray1[index1]) ? 1 : 0)) != 0 && nativeArray2[index1].m_Condition <= -abandonCost && !this.m_PlaceableZonedDatas.HasComponent(prefab))
                     {
-                        this.m_LevelDownQueue.Enqueue(nativeArray1[index1]);
-                        buildingCondition.m_Condition += levelingCost;
+                        Building building;
+                        if (this.m_Buildings.TryGetComponent(entity, out building) && (building.m_Flags & Game.Buildings.BuildingFlags.Historical) != Game.Buildings.BuildingFlags.None)
+                        {
+                            buildingCondition.m_Condition = -abandonCost;
+                        }
+                        else
+                        {
+                            this.m_LevelDownQueue.Enqueue(nativeArray1[index1]);
+                            buildingCondition.m_Condition += levelingCost;
+                        }
                     }
                 }
                 nativeArray2[index1] = buildingCondition;
@@ -802,8 +823,6 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
         [ReadOnly]
         public BufferLookup<GuestVehicle> m_GuestVehicleBufs;
         [ReadOnly]
-        public ComponentLookup<Game.Vehicles.DeliveryTruck> m_DeliveryTrucks;
-        [ReadOnly]
         public BuildingConfigurationData m_BuildingConfigurationData;
         public NativeQueue<Entity>.ParallelWriter m_LevelupQueue;
         public NativeQueue<UrbanInequalityBuildingUpkeepSystem.LevelUpMaterial>.ParallelWriter m_LeveUpMaterialQueue;
@@ -818,190 +837,95 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
         [ReadOnly] public NativeArray<int> m_ComMaxLevelCounts;
 
         public void Execute(
-    in ArchetypeChunk chunk,
-    int unfilteredChunkIndex,
-    bool useEnabledMask,
-    in v128 chunkEnabledMask)
+          in ArchetypeChunk chunk,
+          int unfilteredChunkIndex,
+          bool useEnabledMask,
+          in v128 chunkEnabledMask)
         {
             NativeArray<Entity> entities = chunk.GetNativeArray(this.m_EntityType);
-            BufferAccessor<ResourceNeeding> resAcc = chunk.GetBufferAccessor<ResourceNeeding>(ref this.m_ResourceNeedingType);
+            BufferAccessor<ResourceNeeding> resourceNeedings = chunk.GetBufferAccessor<ResourceNeeding>(ref this.m_ResourceNeedingType);
             NativeArray<BuildingCondition> conditions = chunk.GetNativeArray<BuildingCondition>(ref this.m_ConditionType);
 
-            for (int ci = 0; ci < chunk.Count; ci++)
+            for (int index = 0; index < chunk.Count; ++index)
             {
-                Entity building = entities[ci];
-                DynamicBuffer<ResourceNeeding> needings = resAcc[ci];
-
-                // --- 1) Figure out zone type and whether Res/Com logic applies ---
-                bool isResOrCom = false;
-                AreaType areaType = AreaType.None;
-                int currentLevel = 0;
-                int targetLevel = 0;
-
-                if (m_Prefabs.HasComponent(building))
-                {
-                    Entity prefab = m_Prefabs[building].m_Prefab;
-                    if (m_Spawnables.HasComponent(prefab))
-                    {
-                        SpawnableBuildingData spawn = m_Spawnables[prefab];
-                        if (m_Zones.HasComponent(spawn.m_ZonePrefab))
-                        {
-                            ZoneData zone = m_Zones[spawn.m_ZonePrefab];
-                            areaType = zone.m_AreaType;
-
-                            if (areaType == AreaType.Residential || areaType == AreaType.Commercial)
-                            {
-                                isResOrCom = true;
-
-                                currentLevel = math.clamp((int)spawn.m_Level, 1, 5);
-                                targetLevel = math.clamp(currentLevel + 1, 1, 5);
-
-                                // --- 1a) Level cap early-out for Res/Com ---
-                                bool atCap = false;
-
-                                if (areaType == AreaType.Residential)
-                                {
-                                    if (m_MaxLevelCounts.IsCreated &&
-                                        m_LevelCounts.IsCreated &&
-                                        m_MaxLevelCounts.Length > targetLevel &&
-                                        m_LevelCounts.Length > targetLevel &&
-                                        m_MaxLevelCounts[targetLevel] > 0 &&
-                                        m_LevelCounts[targetLevel] >= m_MaxLevelCounts[targetLevel])
-                                    {
-                                        atCap = true;
-                                    }
-                                }
-                                else if (areaType == AreaType.Commercial)
-                                {
-                                    if (m_ComMaxLevelCounts.IsCreated &&
-                                        m_ComLevelCounts.IsCreated &&
-                                        m_ComMaxLevelCounts.Length > targetLevel &&
-                                        m_ComLevelCounts.Length > targetLevel &&
-                                        m_ComMaxLevelCounts[targetLevel] > 0 &&
-                                        m_ComLevelCounts[targetLevel] >= m_ComMaxLevelCounts[targetLevel])
-                                    {
-                                        atCap = true;
-                                    }
-                                }
-
-                                if (atCap)
-                                {
-                                    // Building cannot level any further due to cap:
-                                    // drop the level-up request and clear notification / condition.
-                                    m_CommandBuffer.RemoveComponent<ResourceNeeding>(unfilteredChunkIndex, building);
-                                    m_IconCommandBuffer.Remove(building, m_BuildingConfigurationData.m_LevelingBuildingNotificationPrefab);
-
-                                    BuildingCondition bc = conditions[ci];
-                                    bc.m_Condition = 0;
-                                    conditions[ci] = bc;
-
-                                    continue;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // --- 2) Legacy cleanup for Office / Industrial (non-Res/Com) ---
-                // We only do this if there ARE guest vehicles, so we don't kill fresh
-                // requests that haven't yet spawned an upkeep truck.
-                if (!isResOrCom && m_GuestVehicleBufs.HasBuffer(building))
-                {
-                    DynamicBuffer<GuestVehicle> guests = m_GuestVehicleBufs[building];
-                    bool hasStale = false;
-
-                    for (int i = 0; i < needings.Length && !hasStale; i++)
-                    {
-                        ResourceNeeding rn = needings[i];
-
-                        // The only valid "in-progress" flag in the new game is Requested.
-                        // If it is Requested but there is no upkeep delivery truck for that
-                        // resource anymore, we treat this as a stale / legacy request and clear it.
-                        if (rn.m_Flags == ResourceNeedingFlags.Requested)
-                        {
-                            bool truckOnTheWay = false;
-
-                            for (int g = 0; g < guests.Length; g++)
-                            {
-                                Entity veh = guests[g].m_Vehicle;
-                                if (!m_DeliveryTrucks.HasComponent(veh))
-                                    continue;
-
-                                Game.Vehicles.DeliveryTruck truck = m_DeliveryTrucks[veh];
-
-                                bool isUpkeep = (truck.m_State & DeliveryTruckFlags.UpkeepDelivery) != 0;
-                                if (!isUpkeep)
-                                    continue;
-
-                                if (truck.m_Resource == rn.m_Resource && truck.m_Amount > 0)
-                                {
-                                    truckOnTheWay = true;
-                                    break;
-                                }
-                            }
-
-                            if (!truckOnTheWay)
-                            {
-                                hasStale = true;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (hasStale)
-                    {
-                        // Cancel old/stuck requests for office/industrial so they can
-                        // start a fresh request cycle under the new logic.
-                        m_CommandBuffer.RemoveComponent<ResourceNeeding>(unfilteredChunkIndex, building);
-                        m_IconCommandBuffer.Remove(building, m_BuildingConfigurationData.m_LevelingBuildingNotificationPrefab);
-
-                        BuildingCondition bc = conditions[ci];
-                        bc.m_Condition = 0;
-                        conditions[ci] = bc;
-
-                        continue;
-                    }
-                }
-
-                // --- 3) Vanilla behavior: only process buildings that actually have guest vehicles ---
-                if (!m_GuestVehicleBufs.HasBuffer(building))
+                Entity entity = entities[index];
+                if (!this.m_GuestVehicleBufs.HasBuffer(entity))
                     continue;
 
-                bool allDelivered = true;
-
-                // We do NOT mutate flags or amounts here – we only check for completion.
-                for (int i = 0; i < needings.Length; ++i)
+                if (IsAtLevelCap(entity))
                 {
-                    if (needings[i].m_Flags != ResourceNeedingFlags.Delivered)
+                    this.m_CommandBuffer.RemoveComponent<ResourceNeeding>(unfilteredChunkIndex, entity);
+                    this.m_IconCommandBuffer.Remove(entity, this.m_BuildingConfigurationData.m_LevelingBuildingNotificationPrefab);
+                    continue;
+                }
+
+                DynamicBuffer<ResourceNeeding> buffer = resourceNeedings[index];
+                bool allDelivered = true;
+                for (int i = 0; i < buffer.Length; ++i)
+                {
+                    if (buffer[i].m_Flags != ResourceNeedingFlags.Delivered)
                     {
                         allDelivered = false;
                         break;
                     }
                 }
 
-                // --- 4) When all resources are delivered, finalize and level up (vanilla logic) ---
-                if (allDelivered && needings.Length > 0)
+                if (!allDelivered)
+                    continue;
+
+                for (int i = 0; i < buffer.Length; ++i)
                 {
-                    for (int i = 0; i < needings.Length; ++i)
+                    this.m_LeveUpMaterialQueue.Enqueue(new UrbanInequalityBuildingUpkeepSystem.LevelUpMaterial()
                     {
-                        m_LeveUpMaterialQueue.Enqueue(new UrbanInequalityBuildingUpkeepSystem.LevelUpMaterial
-                        {
-                            m_Resource = needings[i].m_Resource,
-                            m_Amount = needings[i].m_Amount,
-                        });
-                    }
-
-                    m_CommandBuffer.RemoveComponent<ResourceNeeding>(unfilteredChunkIndex, building);
-                    m_IconCommandBuffer.Remove(building, m_BuildingConfigurationData.m_LevelingBuildingNotificationPrefab);
-                    m_LevelupQueue.Enqueue(building);
-
-                    BuildingCondition bc = conditions[ci];
-                    bc.m_Condition = 0;
-                    conditions[ci] = bc;
+                        m_Resource = buffer[i].m_Resource,
+                        m_Amount = buffer[i].m_Amount
+                    });
                 }
+
+                this.m_CommandBuffer.RemoveComponent<ResourceNeeding>(unfilteredChunkIndex, entity);
+                this.m_IconCommandBuffer.Remove(entity, this.m_BuildingConfigurationData.m_LevelingBuildingNotificationPrefab);
+                this.m_LevelupQueue.Enqueue(entity);
+
+                BuildingCondition condition = conditions[index];
+                condition.m_Condition = 0;
+                conditions[index] = condition;
             }
         }
 
+        private bool IsAtLevelCap(Entity entity)
+        {
+            if (!m_Prefabs.HasComponent(entity))
+                return false;
+
+            Entity prefab = m_Prefabs[entity].m_Prefab;
+            if (!m_Spawnables.HasComponent(prefab))
+                return false;
+
+            SpawnableBuildingData spawnable = m_Spawnables[prefab];
+            if (!m_Zones.HasComponent(spawnable.m_ZonePrefab))
+                return false;
+
+            AreaType areaType = m_Zones[spawnable.m_ZonePrefab].m_AreaType;
+            int targetLevel = math.clamp((int)spawnable.m_Level + 1, 1, 5);
+
+            if (areaType == AreaType.Residential)
+            {
+                return m_MaxLevelCounts.Length > targetLevel &&
+                       m_LevelCounts.Length > targetLevel &&
+                       m_MaxLevelCounts[targetLevel] > 0 &&
+                       m_LevelCounts[targetLevel] >= m_MaxLevelCounts[targetLevel];
+            }
+
+            if (areaType == AreaType.Commercial)
+            {
+                return m_ComMaxLevelCounts.Length > targetLevel &&
+                       m_ComLevelCounts.Length > targetLevel &&
+                       m_ComMaxLevelCounts[targetLevel] > 0 &&
+                       m_ComLevelCounts[targetLevel] >= m_ComMaxLevelCounts[targetLevel];
+            }
+
+            return false;
+        }
 
         void IJobChunk.Execute(
           in ArchetypeChunk chunk,
@@ -1009,7 +933,6 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
           bool useEnabledMask,
           in v128 chunkEnabledMask)
         {
-            // ISSUE: reference to a compiler-generated method
             this.Execute(in chunk, unfilteredChunkIndex, useEnabledMask, in chunkEnabledMask);
         }
     }
@@ -1030,29 +953,21 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
             UrbanInequalityBuildingUpkeepSystem.UpkeepPayment upkeepPayment;
             while (this.m_UpkeepExpenseQueue.TryDequeue(out upkeepPayment))
             {
-                var renter = upkeepPayment.m_RenterEntity;
+                Entity renter = upkeepPayment.m_RenterEntity;
 
-                // Defensive: skip invalid / null entities
                 if (renter == Entity.Null)
                     continue;
 
-                // Try to get the resources buffer safely
-                DynamicBuffer<Resources> renterResources;
-                if (!this.m_Resources.TryGetBuffer(renter, out renterResources))
+                if (this.m_Resources.TryGetBuffer(renter, out DynamicBuffer<Resources> resources))
                 {
-                    // Renter no longer exists or has no Resources buffer; nothing to pay into
-                    continue;
-                }
+                    EconomyUtils.AddResources(Resource.Money, upkeepPayment.m_Price, resources);
 
-                // Apply the money change
-                EconomyUtils.AddResources(Resource.Money, upkeepPayment.m_Price, renterResources);
-
-                // Track how much this household spent on leveling
-                if (this.m_Households.HasComponent(renter))
-                {
-                    Household household = this.m_Households[renter];
-                    household.m_MoneySpendOnBuildingLevelingLastDay += upkeepPayment.m_Price;
-                    this.m_Households[renter] = household;
+                    if (this.m_Households.HasComponent(renter))
+                    {
+                        Household household = this.m_Households[renter];
+                        household.m_MoneySpendOnBuildingLevelingLastDay += upkeepPayment.m_Price;
+                        this.m_Households[renter] = household;
+                    }
                 }
             }
             UrbanInequalityBuildingUpkeepSystem.LevelUpMaterial levelUpMaterial;
@@ -1394,7 +1309,7 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
                         Game.Prefabs.BuildingData buildingData = nativeArray3[index2];
                         BuildingPropertyData buildingPropertyData1 = nativeArray4[index2];
                         ObjectGeometryData objectGeometryData = nativeArray5[index2];
-                        if (level == (int)spawnableBuildingData.m_Level && lotSize.Equals(buildingData.m_LotSize) && (double)objectGeometryData.m_Size.y <= (double)maxHeight && (buildingData.m_Flags & (Game.Prefabs.BuildingFlags.LeftAccess | Game.Prefabs.BuildingFlags.RightAccess)) == accessFlags && buildingPropertyData.m_AllowedManufactured == buildingPropertyData1.m_AllowedManufactured && buildingPropertyData.m_AllowedInput == buildingPropertyData1.m_AllowedInput && buildingPropertyData.m_AllowedSold == buildingPropertyData1.m_AllowedSold && buildingPropertyData.m_AllowedStored == buildingPropertyData1.m_AllowedStored)
+                        if (level == (int)spawnableBuildingData.m_Level && lotSize.Equals(buildingData.m_LotSize) && (double)objectGeometryData.m_Size.y <= (double)maxHeight && (buildingData.m_Flags & (Game.Prefabs.BuildingFlags.LeftAccess | Game.Prefabs.BuildingFlags.RightAccess)) == accessFlags && buildingPropertyData.m_ResidentialProperties <= buildingPropertyData1.m_ResidentialProperties && buildingPropertyData.m_AllowedManufactured == buildingPropertyData1.m_AllowedManufactured && buildingPropertyData.m_AllowedInput == buildingPropertyData1.m_AllowedInput && buildingPropertyData.m_AllowedSold == buildingPropertyData1.m_AllowedSold && buildingPropertyData.m_AllowedStored == buildingPropertyData1.m_AllowedStored)
                         {
                             int num = 100;
                             max += num;
@@ -1526,7 +1441,9 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
         [ReadOnly]
         public BufferLookup<CityModifier> __Game_City_CityModifier_RO_BufferLookup;
         [ReadOnly]
-        public ComponentLookup<SignatureBuildingData> __Game_Prefabs_SignatureBuildingData_RO_ComponentLookup;
+        public ComponentLookup<Building> __Game_Buildings_Building_RO_ComponentLookup;
+        [ReadOnly]
+        public ComponentLookup<PlaceableZonedBuildingData> __Game_Prefabs_PlaceableZonedBuildingData_RO_ComponentLookup;
         [ReadOnly]
         public ComponentLookup<Abandoned> __Game_Buildings_Abandoned_RO_ComponentLookup;
         [ReadOnly]
@@ -1617,8 +1534,9 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
             this.__Game_Prefabs_BuildingPropertyData_RO_ComponentLookup = state.GetComponentLookup<BuildingPropertyData>(true);
             // ISSUE: reference to a compiler-generated field
             this.__Game_City_CityModifier_RO_BufferLookup = state.GetBufferLookup<CityModifier>(true);
+            this.__Game_Buildings_Building_RO_ComponentLookup = state.GetComponentLookup<Building>(true);
             // ISSUE: reference to a compiler-generated field
-            this.__Game_Prefabs_SignatureBuildingData_RO_ComponentLookup = state.GetComponentLookup<SignatureBuildingData>(true);
+            this.__Game_Prefabs_PlaceableZonedBuildingData_RO_ComponentLookup = state.GetComponentLookup<PlaceableZonedBuildingData>(true);
             // ISSUE: reference to a compiler-generated field
             this.__Game_Buildings_Abandoned_RO_ComponentLookup = state.GetComponentLookup<Abandoned>(true);
             // ISSUE: reference to a compiler-generated field
@@ -1686,6 +1604,8 @@ public partial class UrbanInequalityBuildingUpkeepSystem : GameSystemBase
             this.__Game_Buildings_CrimeProducer_RW_ComponentLookup = state.GetComponentLookup<CrimeProducer>();
             // ISSUE: reference to a compiler-generated field
             this.__Game_Buildings_Renter_RW_BufferLookup = state.GetBufferLookup<Renter>();
+
+            // Required by UpkeepPaymentJob
             this.__Game_Economy_Resources_RW_BufferLookup = state.GetBufferLookup<Resources>();
             this.__Game_Citizens_Household_RW_ComponentLookup = state.GetComponentLookup<Household>();
         }

@@ -39,8 +39,8 @@ UrbanInequality makes building growth reflect socio-economic conditions so your 
 ## Mod metadata
 
 - **Mod ID:** 110245
-- **Current version:** 0.5.2
-- **Game version target:** 1.6.*
+- **Current version:** 0.5.3
+- **Game version target:** 1.7.*
 - **Forum:** [Urban Inequality mod thread](https://forum.paradoxplaza.com/forum/threads/urban-inequality-mod.1760203/)
 - **GitHub:** [github.com/ruzbeh0/UrbanInequality](https://github.com/ruzbeh0/UrbanInequality)
 - **Discord:** [Channel link](https://discord.com/channels/1024242828114673724/1376574485603287041)

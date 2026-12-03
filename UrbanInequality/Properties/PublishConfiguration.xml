@@ -34,16 +34,17 @@ This mod does not retroactively downgrade or restrict already-upgraded buildings
 	<!--Link to the forum post where the mod can be discussed-->
 	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/urban-inequality-mod.1760203/" />
 	<!--Version of the mod-->
-	<ModVersion Value="0.5" />
+	<ModVersion Value="0.5.3" />
 	<!--Recommended version of the base game to use the mod-->
-	<GameVersion Value="1.5.*" />
+	<GameVersion Value="1.7.*" />
 	<!--Dependency for the mod, can be set multiple times-->
 	<Dependency Id="" />
 	<!--Required DLC, can be set multiple times. Supported values are "Landmark Buildings", "San Fransisco Set", "Beach Properties", "Urban Promenades", "Modern Architecture"-->
 	<RequiredDLC Value="" />
 	<!--Change log for new version. Single line or multi line. Supports minimal markdown subset-->
 	<ChangeLog>
-* Fixed bug that was preventing buildings from leveling up (only happens if RWH mod is also installed)
+* Updated upkeep handling for game version 1.7.0f0.
+* Preserved abandonment protection for manually placed zoned buildings, including signature buildings, while retaining Urban Inequality's level caps.
 	</ChangeLog>
 	<!--External link, can be set multiple times. supported types are "discord", "github", "youtube", "twitch", "x", "paypal", "patreon", "buymeacoffee", "kofi", "crowdin", "gitlab", "gofundme"-->
 	<ExternalLink Type="github" Url="https://github.com/ruzbeh0/UrbanInequality" />
